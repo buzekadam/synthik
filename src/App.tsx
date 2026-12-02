@@ -1,36 +1,69 @@
-import { Lock, Music2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { getValidToken, handleSpotifyCallback, logout } from './lib/auth';
+import { getCurrentUser, type SpotifyUser } from './lib/spotify';
+import LoginScreen from './components/LoginScreen';
+import ProfileCard from './components/ProfileCard';
+
+type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
 
 export default function App() {
-  return (
-    <main className="relative min-h-[100dvh] bg-synthik-bg text-synthik-text flex items-center justify-center p-5 overflow-hidden">
+  const [status, setStatus] = useState<AuthStatus>('loading');
+  const [user, setUser] = useState<SpotifyUser | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const initStarted = useRef(false);
 
-      <div className="relative w-full max-w-sm space-y-8 text-center">
-        {/* Logo, název a hlavní slogan */}
-        <header className="space-y-3">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-synthik-accent/15 border border-synthik-accent/30 text-synthik-accent shadow-lg shadow-synthik-accent/10">
-            <Music2 size={32} />
-          </div>
-          <h1 className="text-4xl font-bold tracking-tight lowercase text-white">
-            synthik
-          </h1>
-          <p className="text-sm text-synthik-muted leading-relaxed">
-            Objevuj nekonečně novou hudbu. <br /> Ukázky napojené přímo na tvé Spotify.
-          </p>
-        </header>
+  useEffect(() => {
+    // Pojistka proti dvojitému spuštění v React StrictMode při výměně jednorázového OAuth kódu
+    if (initStarted.current) return;
+    initStarted.current = true;
 
-        {/* Přihlášení přes Spotify (zatím uzamčeno) */}
-        <div>
-          <button
-            type="button"
-            disabled
-            aria-disabled="true"
-            className="w-full py-3.5 px-5 rounded-full bg-synthik-accent/50 text-white/80 font-semibold text-sm flex items-center justify-center gap-2 cursor-not-allowed border border-synthik-accent/30"
-          >
-            <Lock size={16} />
-            Přihlásit se přes Spotify
-          </button>
-        </div>
-      </div>
-    </main>
-  );
+    const initializeAuth = async () => {
+      try {
+        // 1. Pokud se uživatel právě vrátil ze Spotify na /callback, vyměníme code za token
+        await handleSpotifyCallback();
+
+        // 2. Zkontrolujeme, zda máme v localStorage platný (případně obnovený) token
+        const token = await getValidToken();
+        if (!token) {
+          setStatus('unauthenticated');
+          return;
+        }
+
+        // 3. Načteme profil přihlášeného uživatele z GET /v1/me
+        const profile = await getCurrentUser();
+        setUser(profile);
+        setStatus('authenticated');
+      } catch (err) {
+        logout();
+        setAuthError(
+          err instanceof Error ? err.message : 'Přihlášení se nezdařilo.'
+        );
+        setStatus('unauthenticated');
+      }
+    };
+
+    initializeAuth();
+  }, []);
+
+  const handleLogout = () => {
+    logout();
+    setUser(null);
+    setAuthError(null);
+    setStatus('unauthenticated');
+  };
+
+  if (status === 'loading') {
+    return (
+      <main className="min-h-[100dvh] bg-synthik-bg text-synthik-muted flex flex-col items-center justify-center p-5 gap-3">
+        <div className="w-8 h-8 rounded-full border-2 border-synthik-accent border-t-transparent animate-spin" />
+        <p className="text-sm">Ověřuji přihlášení ke Spotify…</p>
+      </main>
+    );
+  }
+
+  if (status === 'authenticated' && user) {
+    return <ProfileCard user={user} onLogout={handleLogout} />;
+  }
+
+  return <LoginScreen errorMessage={authError} />;
 }
